@@ -57,13 +57,13 @@ function addCo(){const n=$('#cn').value.trim(),u=$('#cu').value.trim();if(!n||!/
 function delCo(i){if(!confirm('Remove from this browser?'))return;const c=comps();c.splice(i,1);saveComps(c);showCompanies()}
 async function pick(i){
   S.co=comps()[i]; $('#app').innerHTML='<p class="mu">Connecting…</p>';
-  try{ const st=await api('status'); showLogin(st.setup); }catch(e){ $('#app').innerHTML=`<div class="msg e">${esc(e.message)}</div><button class="g" onclick="showCompanies()">Back</button>` }
+  try{ const st=await api('status'); S.users=st.users||[]; showLogin(st.setup); }catch(e){ $('#app').innerHTML=`<div class="msg e">${esc(e.message)}</div><button class="g" onclick="showCompanies()">Back</button>` }
 }
 
 /* ---------- login ---------- */
 function showLogin(setup){
   $('#app').innerHTML=`<div class="card" style="max-width:380px;margin:30px auto"><h2>${esc(S.co.name)} – ${setup?'Create first Admin':'Login'}</h2>
-  <div class="row"><div style="flex:1"><label>User name</label><input id="un" style="width:100%"></div></div>
+  <div class="row"><div style="flex:1"><label>User name</label>${setup?'<input id="un" style="width:100%">':`<select id="un" style="width:100%">${S.users.map(u=>`<option>${esc(u)}</option>`).join('')}</select>`}</div></div>
   <div class="row"><div style="flex:1"><label>PIN</label><input id="pn" type="password" style="width:100%"></div></div>
   <button onclick="doLogin(${setup})">${setup?'Create & login':'Login'}</button> <button class="g" onclick="showCompanies()">Back</button><div id="m"></div></div>`;
 }
@@ -81,7 +81,7 @@ function shell(){
   $('#who').textContent=`${S.co.name} · ${S.user} (${S.rights})`;
   $('#hdr').innerHTML='<button class="g" onclick="chPin()">Change PIN</button> <button class="g" onclick="logout()">Logout</button>';
   const adm=S.rights==='Admin', ent=S.rights!=='Viewer';
-  const T=[...(ent?[['ent','Entry']]:[]),['rep','Reports'],...(adm?[['led','Ledgers'],['usr','Users'],['set','Settings']]:[])];
+  const T=[...(ent?[['ent','Entry']]:[]),...(S.rights!=='Entry'?[['rep','Reports']]:[]),...(adm?[['led','Ledgers'],['usr','Users'],['set','Settings']]:[])];
   $('#app').innerHTML=`<div class="tabs">${T.map(t=>`<button class="${S.tab===t[0]?'on':'g'}" onclick="S.tab='${t[0]}';shell()">${t[1]}</button>`).join('')}</div><div id="pg"></div>`;
   ({ent:pgEntry,rep:pgRep,led:pgLed,usr:pgUsr,set:pgSet})[S.tab]();
 }
@@ -97,11 +97,18 @@ function pgEntry(){
   <div><label>Amount (₹)</label><input id="am" type="number" step="0.01" min="0"></div>
   <div style="flex:1"><label>Remarks</label><input id="rm" style="width:100%"></div>
   <button onclick="saveTxn()">Save</button></div><div id="m"></div>
-  <p class="mu">Entries cannot be edited or deleted. To correct, post a reversing entry. ${S.settings['Lock Date']?'Locked up to '+esc(S.settings['Lock Date'])+'.':''}</p></div>`;
+  <p class="mu">Entries cannot be edited or deleted. To correct, post a reversing entry. ${S.settings['Lock Date']?'Locked up to '+esc(S.settings['Lock Date'])+'.':''}</p></div>
+  <div class="card"><h2>My entries</h2><div class="row"><div><label>From</label><input type="date" id="mf" value="${period('m')[0]}"></div><div><label>To</label><input type="date" id="mt" value="${period('m')[1]}"></div><button onclick="myEntries()">Show</button></div><div id="my" class="scroll"></div></div>`;
+  myEntries();
+}
+async function myEntries(){
+  try{const d=await api('myEntries',{from:$('#mf').value,to:$('#mt').value});
+    $('#my').innerHTML=`<table><tr><th>Date</th><th>Dr</th><th>Cr</th><th class="n">Amount</th><th>Remarks</th></tr>${d.map(r=>`<tr><td>${r.date}</td><td>${esc(r.dr)}</td><td>${esc(r.cr)}</td><td class="n">${fm(r.amt)}</td><td>${esc(r.remarks)}</td></tr>`).join('')||'<tr><td colspan="5" class="mu">No entries by you in this period</td></tr>'}</table>`}
+  catch(e){$('#my').innerHTML=`<div class="msg e">${esc(e.message)}</div>`}
 }
 async function saveTxn(){
   try{await api('addTxn',{date:$('#d').value,dr:$('#dr').value,cr:$('#cr').value,amount:$('#am').value,remarks:$('#rm').value});
-    $('#am').value='';$('#rm').value='';msg('#m','Saved',1)}catch(e){msg('#m',e.message)}
+    $('#am').value='';$('#rm').value='';msg('#m','Saved',1);myEntries()}catch(e){msg('#m',e.message)}
 }
 
 /* ---------- reports ---------- */
@@ -138,10 +145,11 @@ function render(t,d){
   if(t==='pl'){const sgn=v=>(v<0?'Loss ':'Profit ')+fm(Math.abs(v));
     return head('Profit & Loss')+`<table>${grp(d.income).map(lineRow).join('')}${totRow('Total Income',d.totalIncome)}${grp(d.expense).map(lineRow).join('')}${totRow('Total Expense',d.totalExpense)}<tr class="t"><td>Net ${d.profit<0?'Loss':'Profit'} for period</td><td class="n">${fm(Math.abs(d.profit))}</td></tr></table><p class="mu">PL balances are not carried forward; only this period's result moves into Equity.</p>`}
   if(t==='bs'){
-    const eq=[...grp(d.equity),{h:'Profit / (Loss)'},{name:'Earlier periods (accumulated)',amt:d.profitPrior,code:''},{name:'Current period',amt:d.profitPeriod,code:''}];
+    const eq=[...grp(d.equity),{h:'Profit / (Loss) – brought into Equity'},{name:'Net profit/(loss) BEFORE selected period (accumulated)',amt:d.profitPrior,code:''},{name:'Net profit/(loss) FOR selected period',amt:d.profitPeriod,code:''}];
     const nl=r=>r.code===''?`<tr class="l"><td style="cursor:default">${esc(r.name)}</td><td class="n">${fm(r.amt)}</td></tr>`:lineRow(r);
-    const A=[...grp(d.assets)],LE=[{h:'Liabilities'},...grp(d.liabilities),...eq.map(x=>x.h===undefined&&x.name?x:x)];
-    const chk=Math.abs(d.diff)<0.005?'<p style="color:var(--ok)">Balanced ✓</p>':`<div class="msg e">Difference ${fm(d.diff)} – check opening balances</div>`;
+    const A=[...grp(d.assets)];
+    const unk=(d.unknown&&d.unknown.length)?`<div class="msg e">Transactions use ledger codes missing in Master: ${esc(d.unknown.join(', '))}</div>`:'';
+    const chk=unk+(Math.abs(d.diff)<0.005?'<p style="color:var(--ok)">Balanced ✓ (Assets = Liabilities + Equity + profit/loss)</p>':`<div class="msg e">Difference ${fm(d.diff)} – check opening balances (must include Capital) and the ledger codes used</div>`);
     if(S.rep.layout==='t'){
       const L2=[{h:'Liabilities'},...grp(d.liabilities),{h:'Equity'},...eq];const m=Math.max(A.length+1,L2.length);
       const c=r=>!r?'<td></td><td></td>':r.h?`<td><b>${esc(r.h)}</b></td><td></td>`:`<td>${esc(r.name)}</td><td class="n">${fm(r.amt)}</td>`;
