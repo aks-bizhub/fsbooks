@@ -22,7 +22,8 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 tr.h td{font-weight:600;color:var(--pr);background:var(--bg)}tr.t td{font-weight:700;border-top:2px solid var(--tx)}
 tr.l td:first-child{padding-left:20px;cursor:pointer}.scroll{overflow-x:auto}
 .msg{padding:8px 10px;border-radius:7px;margin:8px 0}.msg.e{background:#fdecea;color:var(--er)}.msg.s{background:#e7f6ee;color:var(--ok)}
-.mu{color:var(--mu)}.co{display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--bd)}
+.mu{color:var(--mu)}tr.eh td{border-top:2px solid var(--bd)}a{color:var(--pr)}button:disabled{opacity:.6;cursor:wait}
+@media print{header,.tabs,.noprint{display:none!important}body{background:#fff}.card{border:0}}.co{display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--bd)}
 </style></head><body>
 <header><b>FS Books</b><span id="who" class="mu"></span><span class="sp"></span><span id="hdr"></span></header>
 <main id="app"></main>
@@ -30,7 +31,7 @@ tr.l td:first-child{padding-left:20px;cursor:pointer}.scroll{overflow-x:auto}
 const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fm=n=>(+n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const LS='fs_companies', comps=()=>JSON.parse(localStorage.getItem(LS)||'[]'), saveComps=c=>localStorage.setItem(LS,JSON.stringify(c));
-let S={co:null,tok:null,user:null,rights:null,ledgers:[],settings:{},tab:'rep',rep:{type:'bs',kind:'fy',from:'',to:'',layout:'v',code:''}};
+let S={co:null,tok:null,user:null,rights:null,ledgers:[],settings:{},tab:'rep',rep:{type:'bs',kind:'fy',from:'',to:'',layout:'v',code:'',sub:''}};
 const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 
 async function api(action,p={}){
@@ -89,26 +90,74 @@ async function chPin(){const o=prompt('Old PIN'),n=o&&prompt('New PIN');if(!n)re
 const lopts=(f)=>S.ledgers.filter(l=>l.active&&(!f||f(l))).map(l=>`<option value="${l.code}">${esc(l.code)} – ${esc(l.name)}</option>`).join('');
 
 /* ---------- entry ---------- */
+const newLines=()=>[{t:'Dr',c:'',a:''},{t:'Cr',c:'',a:''}];
+const rid=()=>(crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random().toString(36).slice(2));
+const bsSubs=()=>[...new Set(S.ledgers.filter(l=>l.fs==='BS').map(l=>l.sub))];
 function pgEntry(){
+  S.lines=newLines(); S.reqId=rid(); S.saving=false; S.bal=null;
   $('#pg').innerHTML=`<div class="card"><h2>New transaction</h2><div class="row">
   <div><label>Date</label><input type="date" id="d" value="${iso(new Date())}"></div>
-  <div><label>Dr ledger</label><select id="dr">${lopts()}</select></div>
-  <div><label>Cr ledger</label><select id="cr">${lopts()}</select></div>
-  <div><label>Amount (₹)</label><input id="am" type="number" step="0.01" min="0"></div>
   <div style="flex:1"><label>Remarks</label><input id="rm" style="width:100%"></div>
-  <button onclick="saveTxn()">Save</button></div><div id="m"></div>
-  <p class="mu">Entries cannot be edited or deleted. To correct, post a reversing entry. ${S.settings['Lock Date']?'Locked up to '+esc(S.settings['Lock Date'])+'.':''}</p></div>
+  <div style="flex:1"><label>Reference / attachment link (optional)</label><input id="lk" placeholder="https://drive.google.com/…" style="width:100%"></div></div>
+  <div class="scroll"><table><tr><th style="width:90px">Dr / Cr</th><th>Ledger</th><th class="n" style="width:160px">Amount (₹)</th><th style="width:44px"></th></tr><tbody id="ln"></tbody></table></div>
+  <div class="row" style="margin-top:10px"><button class="g" onclick="addLine('Dr')">+ Dr line</button><button class="g" onclick="addLine('Cr')">+ Cr line</button><span class="sp"></span><div id="tt"></div><button id="sv" onclick="saveTxn()">Save</button></div><div id="m"></div>
+  <p class="mu">Total Dr must equal total Cr. Entry number is automatic. Entries cannot be edited or deleted – use <b>Reverse</b> to correct. ${S.settings['Lock Date']?'Locked up to '+esc(S.settings['Lock Date'])+'.':''}</p></div>
   <div class="card"><h2>My entries</h2><div class="row"><div><label>From</label><input type="date" id="mf" value="${period('m')[0]}"></div><div><label>To</label><input type="date" id="mt" value="${period('m')[1]}"></div><button onclick="myEntries()">Show</button></div><div id="my" class="scroll"></div></div>`;
-  myEntries();
+  lines(); myEntries(); loadBal();
+}
+function lines(){
+  const opt=c=>'<option value="">Select ledger…</option>'+S.ledgers.filter(l=>l.active).map(l=>`<option value="${l.code}" ${l.code===c?'selected':''}>${esc(l.code)} – ${esc(l.name)}</option>`).join('');
+  $('#ln').innerHTML=S.lines.map((x,i)=>`<tr><td><select onchange="S.lines[${i}].t=this.value;tot();balTxt(${i})"><option ${x.t==='Dr'?'selected':''}>Dr</option><option ${x.t==='Cr'?'selected':''}>Cr</option></select></td>
+  <td><select style="width:100%" onchange="S.lines[${i}].c=this.value;balTxt(${i})">${opt(x.c)}</select><div class="mu" id="bl${i}" style="font-size:12px;margin-top:2px"></div></td>
+  <td class="n"><input type="number" step="0.01" min="0" value="${esc(x.a)}" style="width:100%;text-align:right" oninput="S.lines[${i}].a=this.value;tot();balTxt(${i})"></td>
+  <td>${S.lines.length>2?`<button class="g" onclick="delLine(${i})">✕</button>`:''}</td></tr>`).join('');
+  S.lines.forEach((_,i)=>balTxt(i)); tot();
+}
+function balTxt(i){
+  const x=S.lines[i],e=$('#bl'+i); if(!e)return;
+  if(!x||!x.c){e.textContent='';return}
+  if(!S.bal){e.textContent='Balance loading…';return}
+  const l=S.ledgers.find(l=>l.code===x.c),v=S.bal[x.c]||0,a=+x.a||0,nv=v+(x.t==='Dr'?a:-a);
+  const b=n=>{n=Math.round(n*100)/100;return fm(Math.abs(n))+(n<0?' Cr':n>0?' Dr':'')};
+  e.textContent=(l&&l.fs==='PL'?'This FY: ':'Balance: ')+b(v)+(a?'  →  after this entry: '+b(nv):'');
+}
+async function loadBal(){
+  try{const f=period('fy');S.bal=await api('balances',{from:f[0],to:f[1]});S.lines.forEach((_,i)=>balTxt(i))}catch(e){}
+}
+function addLine(t){S.lines.push({t,c:'',a:''});lines()}
+function delLine(i){S.lines.splice(i,1);lines()}
+function tot(){
+  const s=t=>S.lines.filter(x=>x.t===t).reduce((a,x)=>a+(+x.a||0),0),d=s('Dr'),c=s('Cr'),df=Math.round((d-c)*100)/100;
+  $('#tt').innerHTML=`<span class="mu">Dr ${fm(d)} · Cr ${fm(c)} · </span>`+(df===0&&d>0?'<b style="color:var(--ok)">Balanced ✓</b>':`<b style="color:var(--er)">Difference ${fm(Math.abs(df))}</b>`);
+}
+/* voucher list shared by My entries and Day Book */
+function entTable(list,canRev,showBy){
+  if(!list.length)return '<p class="mu">No entries in this period</p>';
+  return `<table><tr><th>Entry No</th><th>Date</th><th>Ledger</th><th class="n">Dr</th><th class="n">Cr</th><th>Remarks</th>${showBy?'<th>By</th>':''}<th class="noprint"></th></tr>`+
+  list.map(e=>e.lines.map((l,i)=>{
+    const m=i?' class="mu"':'',f=i===0;
+    const st=e.reversalOf?`<div class="mu">Reversal of ${esc(e.reversalOf)}</div>`:e.reversedBy?`<div class="mu">Reversed by ${esc(e.reversedBy)}</div>`:'';
+    const lk=/^https?:\/\//i.test(e.link)?` <a href="${esc(e.link)}" target="_blank" rel="noopener">🔗</a>`:'';
+    return `<tr class="${f?'eh':''}"><td${m}>${esc(e.no)}</td><td${m}>${e.date}</td><td>${esc(l.name)}</td><td class="n">${l.dr?fm(l.dr):''}</td><td class="n">${l.cr?fm(l.cr):''}</td><td>${f?esc(e.remarks)+lk+st:''}</td>${showBy?`<td>${f?esc(e.by):''}</td>`:''}<td class="noprint">${f&&canRev&&!e.reversalOf&&!e.reversedBy?`<button class="g" data-no="${esc(e.no)}" onclick="revEntry(this.dataset.no)">Reverse</button>`:''}</td></tr>`}).join('')).join('')+'</table>';
 }
 async function myEntries(){
-  try{const d=await api('myEntries',{from:$('#mf').value,to:$('#mt').value});
-    $('#my').innerHTML=`<table><tr><th>Date</th><th>Dr</th><th>Cr</th><th class="n">Amount</th><th>Remarks</th></tr>${d.map(r=>`<tr><td>${r.date}</td><td>${esc(r.dr)}</td><td>${esc(r.cr)}</td><td class="n">${fm(r.amt)}</td><td>${esc(r.remarks)}</td></tr>`).join('')||'<tr><td colspan="5" class="mu">No entries by you in this period</td></tr>'}</table>`}
+  try{const d=await api('myEntries',{from:$('#mf').value,to:$('#mt').value}); $('#my').innerHTML=entTable(d,true,false)}
   catch(e){$('#my').innerHTML=`<div class="msg e">${esc(e.message)}</div>`}
 }
+async function revEntry(no){
+  if(!confirm('Post a reversing entry for '+no+' (dated today)?'))return;
+  const reason=prompt('Reason (optional)'); if(reason===null)return;
+  try{const r=await api('reverseEntry',{no,date:iso(new Date()),reason}); alert('Reversal posted as '+r.no); if($('#my'))myEntries(); else run()}
+  catch(e){alert(e.message)}
+}
 async function saveTxn(){
-  try{await api('addTxn',{date:$('#d').value,dr:$('#dr').value,cr:$('#cr').value,amount:$('#am').value,remarks:$('#rm').value});
-    $('#am').value='';$('#rm').value='';msg('#m','Saved',1);myEntries()}catch(e){msg('#m',e.message)}
+  if(S.saving)return; S.saving=true; const b=$('#sv'); if(b){b.disabled=true;b.textContent='Saving…'}
+  try{const L=S.lines.filter(x=>x.c||+x.a).map(x=>({ledger:x.c,drcr:x.t,amount:+x.a}));
+    const r=await api('addEntry',{date:$('#d').value,remarks:$('#rm').value,link:$('#lk').value,reqId:S.reqId,lines:L});
+    S.lines=newLines();S.reqId=rid();$('#rm').value='';$('#lk').value='';lines();
+    msg('#m','Saved as Entry No '+r.no+(r.duplicate?' (it was already saved – not posted again)':''),1);myEntries();loadBal()}
+  catch(e){msg('#m',e.message)}
+  finally{S.saving=false;const b2=$('#sv');if(b2){b2.disabled=false;b2.textContent='Save'}}
 }
 
 /* ---------- reports ---------- */
@@ -118,14 +167,16 @@ function period(k){
   const f=(+S.settings['FY Start Month']||4)-1, sy=m>=f?y:y-1; return[st(sy,f),f?en(sy+1,f-1):en(sy,11)];
 }
 function pgRep(){
-  const R=S.rep, TY=[['bs','Balance Sheet'],['pl','Profit & Loss'],['tb','Trial Balance'],['ledger','Ledger'],['daybook','Day Book']];
-  $('#pg').innerHTML=`<div class="card"><div class="tabs">${TY.map(t=>`<button class="${R.type===t[0]?'on':'g'}" onclick="S.rep.type='${t[0]}';pgRep()">${t[1]}</button>`).join('')}</div>
+  const R=S.rep, TY=[['bs','Balance Sheet'],['pl','Profit & Loss'],['tb','Trial Balance'],['ledger','Ledger'],['daybook','Day Book'],['cashbook','Cash/Bank Book'],['outstanding','Outstanding']];
+  if(R.type==='outstanding'&&!R.sub){const s=bsSubs();R.sub=s.find(x=>/debtor|receivable/i.test(x))||s[0]||''}
+  $('#pg').innerHTML=`<div class="card noprint"><div class="tabs">${TY.map(t=>`<button class="${R.type===t[0]?'on':'g'}" onclick="S.rep.type='${t[0]}';pgRep()">${t[1]}</button>`).join('')}</div>
   <div class="row"><div><label>Period</label><select id="pk" onchange="setKind(this.value)">${[['m','Current month'],['3','Last 3 months'],['6','Last 6 months'],['fy','Financial year'],['cy','Calendar year'],['c','Custom']].map(o=>`<option value="${o[0]}" ${R.kind===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select></div>
   <div><label>From</label><input type="date" id="pf" value="${R.from}" onchange="S.rep.kind='c';$('#pk').value='c'"></div>
   <div><label>To</label><input type="date" id="pt" value="${R.to}" onchange="S.rep.kind='c';$('#pk').value='c'"></div>
   ${R.type==='ledger'?`<div><label>Ledger</label><select id="lc">${lopts()}</select></div>`:''}
+  ${R.type==='outstanding'?`<div><label>Group (sub group)</label><select id="os">${bsSubs().map(s=>`<option ${s===R.sub?'selected':''}>${esc(s)}</option>`).join('')}</select></div>`:''}
   ${R.type==='bs'?`<div><label>Layout</label><select id="ly" onchange="S.rep.layout=this.value;run()"><option value="v" ${R.layout==='v'?'selected':''}>Vertical</option><option value="t" ${R.layout==='t'?'selected':''}>T-format</option></select></div>`:''}
-  <button onclick="run()">Show</button> <button class="g" onclick="window.print()">Print</button></div><div id="m"></div></div><div id="out"></div>`;
+  <button onclick="run()">Show</button> <button class="g" onclick="window.print()">Print / PDF</button> <button class="g" onclick="exportCsv()">Export Excel (CSV)</button></div><div id="m"></div></div><div id="out"></div>`;
   if(R.type==='ledger'&&R.code)$('#lc').value=R.code;
   run();
 }
@@ -135,12 +186,12 @@ const lineRow=r=>r.h?`<tr class="h"><td colspan="2">${esc(r.h)}</td></tr>`:`<tr 
 const totRow=(l,v)=>`<tr class="t"><td>${l}</td><td class="n">${fm(v)}</td></tr>`;
 function openLedger(c){S.rep.type='ledger';S.rep.code=c;S.rep.from=$('#pf').value;S.rep.to=$('#pt').value;S.rep.kind='c';pgRep()}
 async function run(){
-  const R=S.rep; R.from=$('#pf').value;R.to=$('#pt').value; if($('#lc'))R.code=$('#lc').value;
+  const R=S.rep; R.from=$('#pf').value;R.to=$('#pt').value; if($('#lc'))R.code=$('#lc').value; if($('#os'))R.sub=$('#os').value;
   $('#out').innerHTML='<p class="mu">Loading…</p>';
-  try{ const d=await api('report',{type:R.type,from:R.from,to:R.to,code:R.code}); $('#out').innerHTML=`<div class="card scroll">${render(R.type,d)}</div>`; msg('#m','')}
+  try{ const d=await api('report',{type:R.type,from:R.from,to:R.to,code:R.code,sub:R.sub}); $('#out').innerHTML=`<div class="card scroll">${render(R.type,d)}</div>`; msg('#m','')}
   catch(e){$('#out').innerHTML='';msg('#m',e.message)}
 }
-const head=t=>`<h2>${esc(S.co.name)} – ${t}</h2><p class="mu">${S.rep.type==='bs'?'As on '+S.rep.to+' (period '+S.rep.from+' to '+S.rep.to+')':S.rep.from+' to '+S.rep.to}. Amounts in ₹</p>`;
+const head=t=>`<h2>${esc(S.co.name)} – ${t}</h2><p class="mu">${['bs','outstanding'].includes(S.rep.type)?'As on '+S.rep.to+' (period '+S.rep.from+' to '+S.rep.to+')':S.rep.from+' to '+S.rep.to}. Amounts in ₹</p>`;
 function render(t,d){
   if(t==='pl'){const sgn=v=>(v<0?'Loss ':'Profit ')+fm(Math.abs(v));
     return head('Profit & Loss')+`<table>${grp(d.income).map(lineRow).join('')}${totRow('Total Income',d.totalIncome)}${grp(d.expense).map(lineRow).join('')}${totRow('Total Expense',d.totalExpense)}<tr class="t"><td>Net ${d.profit<0?'Loss':'Profit'} for period</td><td class="n">${fm(Math.abs(d.profit))}</td></tr></table><p class="mu">PL balances are not carried forward; only this period's result moves into Equity.</p>`}
@@ -158,8 +209,24 @@ function render(t,d){
     return head('Balance Sheet')+`<table><tr class="h"><td colspan="2">Assets</td></tr>${A.map(lineRow).join('')}${totRow('Total Assets',d.totalAssets)}<tr class="h"><td colspan="2">Liabilities</td></tr>${grp(d.liabilities).map(lineRow).join('')}<tr class="h"><td colspan="2">Equity</td></tr>${eq.map(r=>r.h?`<tr class="h"><td colspan="2" style="font-weight:400">${esc(r.h)}</td></tr>`:nl(r)).join('')}${totRow('Total Liabilities & Equity',d.totalLE)}</table>${chk}`}
   if(t==='tb')return head('Trial Balance')+`<table><tr><th>Code</th><th>Ledger</th><th class="n">Dr</th><th class="n">Cr</th></tr>${d.rows.map(r=>`<tr><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td class="n">${r.dr?fm(r.dr):''}</td><td class="n">${r.cr?fm(r.cr):''}</td></tr>`).join('')}<tr class="t"><td></td><td>Total</td><td class="n">${fm(d.totalDr)}</td><td class="n">${fm(d.totalCr)}</td></tr></table>`;
   if(t==='ledger'){const b=v=>fm(Math.abs(v))+(v<0?' Cr':' Dr');
-    return head(esc(d.name)+' ('+d.code+')')+`<table><tr><th>Date</th><th>Particulars</th><th>Remarks</th><th class="n">Dr</th><th class="n">Cr</th><th class="n">Balance</th></tr><tr><td></td><td><b>Opening</b></td><td></td><td></td><td></td><td class="n">${b(d.opening)}</td></tr>${d.rows.map(r=>`<tr><td>${r.date}</td><td>${esc(r.vs)}</td><td>${esc(r.remarks)}</td><td class="n">${r.dr?fm(r.dr):''}</td><td class="n">${r.cr?fm(r.cr):''}</td><td class="n">${b(r.bal)}</td></tr>`).join('')}<tr class="t"><td></td><td>Closing</td><td></td><td></td><td></td><td class="n">${b(d.closing)}</td></tr></table>`}
-  return head('Day Book')+`<table><tr><th>Date</th><th>Dr</th><th>Cr</th><th class="n">Amount</th><th>Remarks</th><th>By</th></tr>${d.map(r=>`<tr><td>${r.date}</td><td>${esc(r.dr)}</td><td>${esc(r.cr)}</td><td class="n">${fm(r.amt)}</td><td>${esc(r.remarks)}</td><td>${esc(r.by)}</td></tr>`).join('')||'<tr><td colspan="6" class="mu">No entries</td></tr>'}</table>`;
+    return head(esc(d.name)+' ('+d.code+')')+`<table><tr><th>Date</th><th>Entry No</th><th>Particulars</th><th>Remarks</th><th class="n">Dr</th><th class="n">Cr</th><th class="n">Balance</th></tr><tr><td></td><td></td><td><b>Opening</b></td><td></td><td></td><td></td><td class="n">${b(d.opening)}</td></tr>${d.rows.map(r=>`<tr><td>${r.date}</td><td>${esc(r.no)}</td><td>${esc(r.vs)}</td><td>${esc(r.remarks)}</td><td class="n">${r.dr?fm(r.dr):''}</td><td class="n">${r.cr?fm(r.cr):''}</td><td class="n">${b(r.bal)}</td></tr>`).join('')}<tr class="t"><td></td><td></td><td>Closing</td><td></td><td></td><td></td><td class="n">${b(d.closing)}</td></tr></table>`}
+  if(t==='cashbook'){const b=v=>fm(Math.abs(v))+(v<0?' Cr':' Dr');
+    return head('Cash / Bank Book')+`<table><tr><th>Ledger</th><th class="n">Opening</th><th class="n">Receipts (Dr)</th><th class="n">Payments (Cr)</th><th class="n">Closing</th></tr>${d.rows.map(r=>`<tr class="l" onclick="openLedger('${r.code}')"><td>${esc(r.name)}</td><td class="n">${b(r.opening)}</td><td class="n">${fm(r.dr)}</td><td class="n">${fm(r.cr)}</td><td class="n">${b(r.closing)}</td></tr>`).join('')||'<tr><td colspan="5" class="mu">No cash/bank ledgers found – ledger name or sub group must contain "cash" or "bank"</td></tr>'}<tr class="t"><td>Total</td><td class="n">${b(d.total.opening)}</td><td class="n">${fm(d.total.dr)}</td><td class="n">${fm(d.total.cr)}</td><td class="n">${b(d.total.closing)}</td></tr></table>`}
+  if(t==='outstanding')return head('Outstanding – '+esc(d.sub))+`<table><tr><th>Ledger</th><th class="n">Dr balance</th><th class="n">Cr balance</th></tr>${d.rows.map(r=>`<tr class="l" onclick="openLedger('${r.code}')"><td>${esc(r.name)}</td><td class="n">${r.dr?fm(r.dr):''}</td><td class="n">${r.cr?fm(r.cr):''}</td></tr>`).join('')||'<tr><td colspan="3" class="mu">Nothing outstanding</td></tr>'}<tr class="t"><td>Total</td><td class="n">${fm(d.totalDr)}</td><td class="n">${fm(d.totalCr)}</td></tr></table>`;
+  return head('Day Book')+entTable(d,S.rights==='Admin',true);
+}
+
+/* ---------- export ---------- */
+function exportCsv(){
+  const t=document.querySelector('#out table'); if(!t)return alert('Nothing to export');
+  const q=s=>'"'+s.replace(/"/g,'""')+'"';
+  const csv=[...t.rows].map(r=>{const o=[];[...r.cells].forEach(c=>{if(c.classList.contains('noprint'))return;
+    let x=c.textContent.trim().replace(/\s+/g,' '); const a=c.querySelector('a'); if(a)x=(x+' '+a.href).trim();
+    o.push(c.classList.contains('n')&&/^[\d,]+\.\d+$/.test(x)?x.replace(/,/g,''):q(x));
+    for(let i=1;i<c.colSpan;i++)o.push('')});return o.join(',')}).join('\r\n');
+  const u=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');a.href=u;a.download=`${S.co.name}-${S.rep.type}-${S.rep.from}_${S.rep.to}.csv`.replace(/[^\w.\-]+/g,'_');
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);
 }
 
 /* ---------- admin: ledgers ---------- */
@@ -169,9 +236,11 @@ function pgLed(){
   <div><label>Group</label><select id="sf">${['Assets','Liabilities','Equity','Income','Expense'].map(x=>`<option>${x}</option>`).join('')}</select></div>
   <div><label>Sub group</label><input id="sb" list="sl"><datalist id="sl">${subs.map(s=>`<option value="${esc(s)}">`).join('')}</datalist></div>
   <div><label>Ledger name</label><input id="nm"></div><button onclick="addLed()">Create</button></div><div id="m"></div><p class="mu">Code is generated automatically.</p></div>
-  <div class="card scroll"><table><tr><th>Code</th><th>Name</th><th>Group</th><th>Sub group</th></tr>${S.ledgers.map(l=>`<tr><td>${l.code}</td><td>${esc(l.name)}</td><td>${l.subfs}</td><td>${esc(l.sub)}</td></tr>`).join('')}</table></div>`;
+  <div class="card scroll"><h2>Edit ledgers</h2><p class="mu">You can rename a ledger, change its sub group, or make it inactive (hidden from entry screens, history is kept). A balance-sheet ledger can be made inactive only when its balance is zero. Code and main group cannot change.</p>
+  <table><tr><th>Code</th><th>Group</th><th>Name</th><th>Sub group</th><th>Status</th><th></th></tr>${S.ledgers.map(l=>`<tr ${l.active?'':'class="mu"'}><td>${l.code}</td><td>${l.subfs}</td><td><input id="ln_${l.code}" value="${esc(l.name)}"></td><td><input id="ls_${l.code}" list="sl" value="${esc(l.sub)}"></td><td><label style="font-size:14px;color:inherit"><input type="checkbox" id="la_${l.code}" ${l.active?'checked':''}> Active</label></td><td><button onclick="updLed('${l.code}')">Save</button></td></tr>`).join('')}</table></div>`;
 }
 async function addLed(){try{const r=await api('addLedger',{subfs:$('#sf').value,sub:$('#sb').value,name:$('#nm').value});S.ledgers=await api('ledgers');pgLed();msg('#m','Created '+r.code,1)}catch(e){msg('#m',e.message)}}
+async function updLed(c){try{await api('updateLedger',{code:c,name:$('#ln_'+c).value,sub:$('#ls_'+c).value,active:$('#la_'+c).checked});S.ledgers=await api('ledgers');pgLed();msg('#m','Updated '+c,1)}catch(e){msg('#m',e.message)}}
 
 /* ---------- admin: users ---------- */
 async function pgUsr(){
