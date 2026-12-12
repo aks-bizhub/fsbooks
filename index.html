@@ -101,10 +101,10 @@ function pgEntry(){
   <div style="flex:1"><label>Remarks</label><input id="rm" style="width:100%"></div>
   <div style="flex:1"><label>Reference / attachment link (optional)</label><input id="lk" placeholder="https://drive.google.com/…" style="width:100%"></div></div>
   <div class="scroll"><table><tr><th style="width:90px">Dr / Cr</th><th>Ledger</th><th class="n" style="width:160px">Amount (₹)</th><th style="width:44px"></th></tr><tbody id="ln"></tbody></table></div>
-  <div class="row" style="margin-top:10px"><button class="g" onclick="addLine('Dr')">+ Dr line</button><button class="g" onclick="addLine('Cr')">+ Cr line</button><span class="sp"></span><div id="tt"></div><button id="sv" onclick="saveTxn()">Save</button></div><div id="m"></div>
-  <p class="mu">Total Dr must equal total Cr. Entry number is automatic. Entries cannot be edited or deleted – use <b>Reverse</b> to correct. ${S.settings['Lock Date']?'Locked up to '+esc(S.settings['Lock Date'])+'.':''}</p></div>
+  <div class="row" style="margin-top:10px"><button class="g" title="Shortcut: F2" onclick="addLine('Dr')">+ Dr line (F2)</button><button class="g" title="Shortcut: F4" onclick="addLine('Cr')">+ Cr line (F4)</button><span class="sp"></span><div id="tt"></div><button id="sv" title="Shortcut: Ctrl+Enter" onclick="saveTxn()">Save</button></div><div id="m"></div>
+  <p class="mu"><b>Shortcuts:</b> F2 add Dr line · F4 add Cr line · Ctrl+Enter save. Tab moves between fields; in a ledger box just start typing to search. Total Dr must equal total Cr. Entry number is automatic. Entries cannot be edited or deleted – use <b>Reverse</b> to correct. ${S.settings['Lock Date']?'Locked up to '+esc(S.settings['Lock Date'])+'.':''}</p></div>
   <div class="card"><h2>My entries</h2><div class="row"><div><label>From</label><input type="date" id="mf" value="${period('m')[0]}"></div><div><label>To</label><input type="date" id="mt" value="${period('m')[1]}"></div><button onclick="myEntries()">Show</button></div><div id="my" class="scroll"></div></div>`;
-  lines(); myEntries(); loadBal();
+  lines(); myEntries(); loadBal(); $('#d').focus();
 }
 function lines(){
   const opt=c=>'<option value="">Select ledger…</option>'+S.ledgers.filter(l=>l.active).map(l=>`<option value="${l.code}" ${l.code===c?'selected':''}>${esc(l.code)} – ${esc(l.name)}</option>`).join('');
@@ -125,7 +125,17 @@ function balTxt(i){
 async function loadBal(){
   try{const f=period('fy');S.bal=await api('balances',{from:f[0],to:f[1]});S.lines.forEach((_,i)=>balTxt(i))}catch(e){}
 }
-function addLine(t){S.lines.push({t,c:'',a:''});lines()}
+function addLine(t){
+  S.lines.push({t,c:'',a:''});lines();
+  const r=$('#ln').rows[S.lines.length-1],s=r&&r.querySelectorAll('select')[1]; if(s)s.focus();
+}
+/* keyboard shortcuts on the entry page: F2 = + Dr line, F4 = + Cr line, Ctrl+Enter = Save */
+document.addEventListener('keydown',e=>{
+  if(!$('#ln')||!$('#sv')||document.querySelector('.dd'))return;
+  if(e.key==='F2'){e.preventDefault();addLine('Dr')}
+  else if(e.key==='F4'){e.preventDefault();addLine('Cr')}
+  else if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();saveTxn()}
+});
 function delLine(i){S.lines.splice(i,1);lines()}
 function tot(){
   const s=t=>S.lines.filter(x=>x.t===t).reduce((a,x)=>a+(+x.a||0),0),d=s('Dr'),c=s('Cr'),df=Math.round((d-c)*100)/100;
@@ -155,7 +165,7 @@ async function saveTxn(){
   if(S.saving)return; S.saving=true; const b=$('#sv'); if(b){b.disabled=true;b.textContent='Saving…'}
   try{const L=S.lines.filter(x=>x.c||+x.a).map(x=>({ledger:x.c,drcr:x.t,amount:+x.a}));
     const r=await api('addEntry',{date:$('#d').value,remarks:$('#rm').value,link:$('#lk').value,reqId:S.reqId,lines:L});
-    S.lines=newLines();S.reqId=rid();$('#rm').value='';$('#lk').value='';lines();
+    S.lines=newLines();S.reqId=rid();$('#rm').value='';$('#lk').value='';lines();$('#d').focus();
     msg('#m','Saved as Entry No '+r.no+(r.duplicate?' (it was already saved – not posted again)':''),1);myEntries();loadBal()}
   catch(e){msg('#m',e.message)}
   finally{S.saving=false;const b2=$('#sv');if(b2){b2.disabled=false;b2.textContent='Save'}}
