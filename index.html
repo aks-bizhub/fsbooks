@@ -33,6 +33,7 @@ const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"]/g,c=>
 const fm=n=>(+n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const LS='fs_companies', comps=()=>JSON.parse(localStorage.getItem(LS)||'[]'), saveComps=c=>localStorage.setItem(LS,JSON.stringify(c));
 let S={co:null,tok:null,user:null,rights:null,ledgers:[],settings:{},tab:'rep',rep:{type:'bs',kind:'fy',from:'',to:'',layout:'v',code:'',sub:''}};
+const wd=()=>S.wd||iso(new Date());
 const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 
 async function api(action,p={}){
@@ -73,15 +74,22 @@ async function doLogin(setup){
   const n=$('#un').value.trim(),p=$('#pn').value; if(!n||!p)return msg('#m','Enter name and PIN');
   try{ const h=await hashPin(n,p); const r=await api(setup?'setup':'login',{name:n,hash:h});
     S.tok=r.token;S.user=r.name;S.rights=r.rights;S.settings=r.settings; S.ledgers=await api('ledgers');
-    S.tab=S.rights==='Viewer'?'rep':'ent'; const f=period('fy'); S.rep.from=f[0];S.rep.to=f[1]; shell();
+    S.wd=iso(new Date()); S.tab=S.rights==='Viewer'?'rep':'ent'; const f=period('fy'); S.rep.from=f[0];S.rep.to=f[1]; shell();
   }catch(e){msg('#m',e.message)}
+}
+/* working date: default for the entry date, reversals, balances and all report periods */
+function setWd(v){
+  if(!v)return; S.wd=v; const R=S.rep;
+  if(R.kind!=='c'){const p=period(R.kind);R.from=p[0];R.to=p[1]}
+  shell();
 }
 function logout(){S.tok=null;showCompanies()}
 
 /* ---------- shell ---------- */
 function shell(){
   $('#who').textContent=`${S.co.name} · ${S.user} (${S.rights})`;
-  $('#hdr').innerHTML='<button class="g" onclick="chPin()">Change PIN</button> <button class="g" onclick="logout()">Logout</button>';
+  const td=iso(new Date()),past=wd()!==td;
+  $('#hdr').innerHTML=`<span title="Default date for entries and reports. Change it to work on a past date." style="margin-right:6px"><label style="display:inline;font-size:12px;color:${past?'var(--er)':'var(--mu)'}">${past?'Working date (not today)':'Working date'}</label> <input type="date" value="${wd()}" onchange="setWd(this.value)" style="padding:3px 6px;${past?'border-color:var(--er)':''}"> ${past?'<button class="g" onclick="setWd(iso(new Date()))">Today</button>':''}</span><button class="g" onclick="chPin()">Change PIN</button> <button class="g" onclick="logout()">Logout</button>`;
   const adm=S.rights==='Admin', ent=S.rights!=='Viewer';
   const T=[...(ent?[['ent','Entry']]:[]),...(S.rights!=='Entry'?[['rep','Reports']]:[]),...(adm?[['led','Ledgers'],['usr','Users'],['set','Settings']]:[])];
   $('#app').innerHTML=`<div class="tabs">${T.map(t=>`<button class="${S.tab===t[0]?'on':'g'}" onclick="S.tab='${t[0]}';shell()">${t[1]}</button>`).join('')}</div><div id="pg"></div>`;
@@ -97,7 +105,7 @@ const bsSubs=()=>[...new Set(S.ledgers.filter(l=>l.fs==='BS').map(l=>l.sub))];
 function pgEntry(){
   S.lines=newLines(); S.reqId=rid(); S.saving=false; S.bal=null;
   $('#pg').innerHTML=`<div class="card"><h2>New transaction</h2><div class="row">
-  <div><label>Date</label><input type="date" id="d" value="${iso(new Date())}"></div>
+  <div><label>Date</label><input type="date" id="d" value="${wd()}"></div>
   <div style="flex:1"><label>Remarks</label><input id="rm" style="width:100%"></div>
   <div style="flex:1"><label>Reference / attachment link (optional)</label><input id="lk" placeholder="https://drive.google.com/…" style="width:100%"></div></div>
   <div class="scroll"><table><tr><th style="width:90px">Dr / Cr</th><th>Ledger</th><th class="n" style="width:160px">Amount (₹)</th><th style="width:44px"></th></tr><tbody id="ln"></tbody></table></div>
@@ -123,7 +131,7 @@ function balTxt(i){
   e.textContent=(l&&l.fs==='PL'?'This FY: ':'Balance: ')+b(v)+(a?'  →  after this entry: '+b(nv):'');
 }
 async function loadBal(){
-  try{const f=period('fy');S.bal=await api('balances',{from:f[0],to:f[1]});S.lines.forEach((_,i)=>balTxt(i))}catch(e){}
+  try{const f=period('fy');S.bal=await api('balances',{from:f[0],to:wd()});S.lines.forEach((_,i)=>balTxt(i))}catch(e){}
 }
 function addLine(t){
   S.lines.push({t,c:'',a:''});lines();
@@ -156,9 +164,9 @@ async function myEntries(){
   catch(e){$('#my').innerHTML=`<div class="msg e">${esc(e.message)}</div>`}
 }
 async function revEntry(no){
-  if(!confirm('Post a reversing entry for '+no+' (dated today)?'))return;
+  if(!confirm('Post a reversing entry for '+no+' dated '+wd()+'?'))return;
   const reason=prompt('Reason (optional)'); if(reason===null)return;
-  try{const r=await api('reverseEntry',{no,date:iso(new Date()),reason}); alert('Reversal posted as '+r.no); if($('#my'))myEntries(); else run()}
+  try{const r=await api('reverseEntry',{no,date:wd(),reason}); alert('Reversal posted as '+r.no); if($('#my'))myEntries(); else run()}
   catch(e){alert(e.message)}
 }
 async function saveTxn(){
@@ -173,7 +181,7 @@ async function saveTxn(){
 
 /* ---------- reports ---------- */
 function period(k){
-  const n=new Date(),y=n.getFullYear(),m=n.getMonth(),st=(a,b)=>iso(new Date(a,b,1)),en=(a,b)=>iso(new Date(a,b+1,0));
+  const n=new Date(wd()+'T00:00:00'),y=n.getFullYear(),m=n.getMonth(),st=(a,b)=>iso(new Date(a,b,1)),en=(a,b)=>iso(new Date(a,b+1,0));
   if(k==='m')return[st(y,m),en(y,m)]; if(k==='3')return[st(y,m-2),en(y,m)]; if(k==='6')return[st(y,m-5),en(y,m)]; if(k==='cy')return[y+'-01-01',y+'-12-31'];
   const f=(+S.settings['FY Start Month']||4)-1, sy=m>=f?y:y-1; return[st(sy,f),f?en(sy+1,f-1):en(sy,11)];
 }
@@ -241,15 +249,32 @@ function exportCsv(){
 }
 
 /* ---------- admin: ledgers ---------- */
+const GRP=['Assets','Liabilities','Equity','Income','Expense'];
 function pgLed(){
-  const GR=['Assets','Liabilities','Equity','Income','Expense'];
+  S.lf=S.lf||{g:'',s:'',q:'',st:''};
   $('#pg').innerHTML=`<div class="card"><h2>Create ledger</h2><div class="row">
-  <div><label>Group</label><select id="sf" onchange="$('#sb').value='';$('#sb').setAttribute('list','sl_'+this.value)">${GR.map(x=>`<option>${x}</option>`).join('')}</select></div>
+  <div><label>Group</label><select id="sf" onchange="$('#sb').value='';$('#sb').setAttribute('list','sl_'+this.value)">${GRP.map(x=>`<option>${x}</option>`).join('')}</select></div>
   <div><label>Sub group (type or pick)</label><input id="sb" list="sl_Assets" autocomplete="off" placeholder="Type to search / create"></div>
-  ${GR.map(g=>`<datalist id="sl_${g}">${[...new Set(S.ledgers.filter(l=>l.subfs===g).map(l=>l.sub))].map(s=>`<option value="${esc(s)}">`).join('')}</datalist>`).join('')}
+  ${GRP.map(g=>`<datalist id="sl_${g}">${[...new Set(S.ledgers.filter(l=>l.subfs===g).map(l=>l.sub))].map(s=>`<option value="${esc(s)}">`).join('')}</datalist>`).join('')}
   <div><label>Ledger name</label><input id="nm"></div><button onclick="addLed()">Create</button></div><div id="m"></div><p class="mu">Code is generated automatically.</p></div>
-  <div class="card scroll"><h2>Edit ledgers</h2><p class="mu">You can rename a ledger, change its sub group, or make it inactive (hidden from entry screens, history is kept). A balance-sheet ledger can be made inactive only when its balance is zero. Code and main group cannot change.</p>
-  <table><tr><th>Code</th><th>Group</th><th>Name</th><th>Sub group</th><th>Status</th><th></th></tr>${S.ledgers.map(l=>`<tr ${l.active?'':'class="mu"'}><td>${l.code}</td><td>${l.subfs}</td><td><input id="ln_${l.code}" value="${esc(l.name)}"></td><td><input id="ls_${l.code}" list="sl_${l.subfs}" value="${esc(l.sub)}" autocomplete="off"></td><td><label style="font-size:14px;color:inherit"><input type="checkbox" id="la_${l.code}" ${l.active?'checked':''}> Active</label></td><td><button onclick="updLed('${l.code}')">Save</button></td></tr>`).join('')}</table></div>`;
+  <div class="card"><h2>Ledgers</h2><div id="lfb"></div><p class="mu">Rename a ledger, change its sub group, or make it inactive (hidden from entry screens, history is kept). A balance-sheet ledger can be made inactive only when its balance is zero. Code and main group cannot change.</p><div id="lt"></div></div>`;
+  ledBar();
+}
+function ledBar(){
+  const f=S.lf,subs=[...new Set(S.ledgers.filter(l=>!f.g||l.subfs===f.g).map(l=>l.sub))].sort();
+  $('#lfb').innerHTML=`<div class="row">
+  <div><label>Group</label><select onchange="S.lf.g=this.value;S.lf.s='';ledBar()"><option value="">All groups</option>${GRP.map(g=>`<option ${g===f.g?'selected':''}>${g}</option>`).join('')}</select></div>
+  <div><label>Sub group</label><select onchange="S.lf.s=this.value;ledTable()"><option value="">All sub groups</option>${subs.map(s=>`<option value="${esc(s)}" ${s===f.s?'selected':''}>${esc(s)}</option>`).join('')}</select></div>
+  <div style="flex:1;min-width:160px"><label>Search name / code</label><input value="${esc(f.q)}" placeholder="Type to search…" oninput="S.lf.q=this.value;ledTable()" style="width:100%"></div>
+  <div><label>Status</label><select onchange="S.lf.st=this.value;ledTable()"><option value="">All</option><option value="a" ${f.st==='a'?'selected':''}>Active</option><option value="i" ${f.st==='i'?'selected':''}>Inactive</option></select></div>
+  <button class="g" onclick="S.lf={g:'',s:'',q:'',st:''};ledBar()">Clear</button></div>`;
+  ledTable();
+}
+function ledTable(){
+  const f=S.lf,q=f.q.trim().toLowerCase();
+  const L=S.ledgers.filter(l=>(!f.g||l.subfs===f.g)&&(!f.s||l.sub===f.s)&&(!f.st||(f.st==='a')===l.active)&&(!q||(l.name+' '+l.code+' '+l.sub).toLowerCase().includes(q)))
+    .sort((a,b)=>GRP.indexOf(a.subfs)-GRP.indexOf(b.subfs)||a.code.localeCompare(b.code));
+  $('#lt').innerHTML=`<p class="mu">${L.length} of ${S.ledgers.length} ledgers</p><div class="scroll"><table><tr><th>Code</th><th>Group</th><th>Name</th><th>Sub group</th><th>Status</th><th></th></tr>${L.map(l=>`<tr ${l.active?'':'class="mu"'}><td>${l.code}</td><td>${l.subfs}</td><td><input id="ln_${l.code}" value="${esc(l.name)}"></td><td><input id="ls_${l.code}" list="sl_${l.subfs}" value="${esc(l.sub)}" autocomplete="off"></td><td><label style="font-size:14px;color:inherit"><input type="checkbox" id="la_${l.code}" ${l.active?'checked':''}> Active</label></td><td><button onclick="updLed('${l.code}')">Save</button></td></tr>`).join('')||'<tr><td colspan="6" class="mu">No ledger matches</td></tr>'}</table></div>`;
 }
 async function addLed(){try{const r=await api('addLedger',{subfs:$('#sf').value,sub:$('#sb').value,name:$('#nm').value});S.ledgers=await api('ledgers');pgLed();msg('#m','Created '+r.code,1)}catch(e){msg('#m',e.message)}}
 async function updLed(c){try{await api('updateLedger',{code:c,name:$('#ln_'+c).value,sub:$('#ls_'+c).value,active:$('#la_'+c).checked});S.ledgers=await api('ledgers');pgLed();msg('#m','Updated '+c,1)}catch(e){msg('#m',e.message)}}
